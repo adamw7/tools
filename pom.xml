@@ -317,7 +317,7 @@
 				<plugin>
 					<groupId>io.github.ascopes</groupId>
 					<artifactId>protobuf-maven-plugin</artifactId>
-					<version>5.1.12</version>
+					<version>5.1.13</version>
 					<configuration>
 						<protoc>${protobuf.version}</protoc>
 						<!-- Boot's parent adds protoc-gen-grpc-java here; grpc-example names it in
@@ -380,12 +380,12 @@
 				<plugin>
 					<groupId>org.codehaus.mojo</groupId>
 					<artifactId>build-helper-maven-plugin</artifactId>
-					<version>3.8.0</version>
+					<version>3.9.0</version>
 				</plugin>
 				<plugin>
 					<groupId>org.codehaus.mojo</groupId>
 					<artifactId>exec-maven-plugin</artifactId>
-					<version>3.7.0</version>
+					<version>3.8.0</version>
 				</plugin>
 				<plugin>
 					<groupId>org.apache.maven.plugins</groupId>
@@ -395,7 +395,7 @@
 				<plugin>
 					<groupId>org.codehaus.mojo</groupId>
 					<artifactId>flatten-maven-plugin</artifactId>
-					<version>1.10.0</version>
+					<version>1.10.1</version>
 				</plugin>
 				<plugin>
 					<groupId>dev.dimlight</groupId>

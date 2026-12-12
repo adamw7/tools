@@ -1563,6 +1563,16 @@ runs it with `java -jar`. Before changing any of it:
   carries the soname and dpkg silently skips a purge of one that is not
   installed. A base upgrade that adds a dependant on apt makes the purge fail the
   image build.
+- **The runtime stage clears every setuid/setgid bit.** `su`, `passwd`, `mount`
+  and the base's other privileged helpers serve interactive logins the image
+  never has, and they are its only `AT_SECURE` programs (no file carries a
+  capability), so glibc's secure-mode CVEs have no entry point.
+- **`assembly/.trivyignore` is the last resort for a Trivy finding**: one that
+  neither a digest refresh nor removing the package can clear, and that the
+  image makes unreachable. Each entry says why and carries an `exp:` date, so it
+  lapses and the scan re-checks it; delete it once the pinned base ships the
+  fix. Today it holds glibc's CVE-2026-136270, unreachable through the cleared
+  setuid bits, until Temurin rebuilds on `2.43-2ubuntu2.8` or later.
 - **Logging goes through `docker/log4j2-console.properties`**, selected with
   `-Dlog4j2.configurationFile` in `JDK_JAVA_OPTIONS`. The `data` module's own
   config is file-only on purpose: its MCP server speaks JSON-RPC over stdio, and

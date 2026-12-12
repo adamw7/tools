@@ -1,0 +1,15 @@
+# Findings docker.yml's Trivy scan of assembly/Dockerfile may pass over.
+#
+# An entry here is a last resort, for a fixable finding that neither a base
+# digest refresh nor removing the package can clear, and that the image itself
+# makes unreachable. Each one names that reason and expires, so it lapses on
+# its own and the scan re-checks the finding rather than hiding it for good.
+# Delete an entry as soon as the pinned base ships the fix.
+
+# glibc (libc6, libc-bin, libc-gconv-modules-extra, locales), fixed in
+# 2.43-2ubuntu2.8. Privilege escalation through OUTPUT_CHARSET in AT_SECURE
+# programs, i.e. setuid, setgid or file-capability binaries. The Dockerfile
+# clears every setuid/setgid bit and no file carries a capability, so the image
+# has no AT_SECURE program to attack. glibc cannot be purged, and the newest
+# eclipse-temurin:25-jre (rebuilt 2026-12-11) still ships 2.43-2ubuntu2.7.
+CVE-2026-136270 exp:2027-01-31

@@ -21,7 +21,7 @@
 # readable: a tag is mutable, and ADR 0002 commits this project to a build
 # anyone can reproduce byte for byte from a commit. Renovate refreshes both the
 # digest and the tag.
-FROM --platform=$BUILDPLATFORM eclipse-temurin:25-jdk@sha256:83f4a7fc27df94dcc7b8de04d14cbbba8da14406f921e966969c3b09000aa507 AS trim
+FROM --platform=$BUILDPLATFORM eclipse-temurin:25-jdk@sha256:a3004be8af9de358fb952d3535a3c3475d16d32430b9dff29f91a6fb8f9c8677 AS trim
 WORKDIR /work
 COPY assembly/target/tools.assembly-*-dist/ ./dist/
 RUN set -eux; \
@@ -34,7 +34,7 @@ RUN set -eux; \
     jar cfm "${driver}" MANIFEST.MF -C unpacked .
 
 # Use the slimmer JRE variant since we only need to run the app, not compile.
-FROM eclipse-temurin:25-jre@sha256:ecdc0adb37bde1a281c4d245a3cd535004b1fc8322d560f5b09463b248c81df0
+FROM eclipse-temurin:25-jre@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f18f57825d288246ff15a
 
 # Build metadata, supplied by docker.yml; the defaults keep a local
 # `docker build` working without --build-arg.
@@ -72,9 +72,19 @@ LABEL org.opencontainers.image.title="tools" \
 # because its package name carries the soname (libapt-pkg7.0 today) and dpkg
 # silently ignores a purge of a package that is not installed. Extend the image
 # FROM its base, not FROM this image, if a package is ever needed.
+#
+# setuid/setgid bits: su, passwd, mount and the rest of the base's privileged
+# helpers exist for interactive logins this image never has. They are also the
+# only programs the kernel starts with AT_SECURE set — no file carries a
+# capability — and glibc's secure-mode handling is a recurring CVE class
+# (CVE-2026-136270, OUTPUT_CHARSET, is listed in assembly/.trivyignore on this
+# ground). With the bits cleared nothing in the image can raise privilege, so
+# such a CVE has no entry point, whatever glibc the base ships. -xdev keeps the
+# search on the image's own filesystem, off /proc and anything mounted in.
 RUN rm -f /usr/bin/pebble && rm -rf /var/lib/pebble \
     && dpkg --purge apt $(dpkg-query --show --showformat='${db:Status-Abbrev} ${Package}\n' 'libapt-pkg*' | awk '$1 == "ii" { print $2 }') \
-    && rm -rf /etc/apt /var/log/apt
+    && rm -rf /etc/apt /var/log/apt \
+    && find / -xdev -type f -perm /6000 -exec chmod ug-s {} +
 
 # Create the unprivileged user before copying, so COPY --chown can set ownership
 # as it writes. A `RUN chown` afterwards would rewrite every copied file into a

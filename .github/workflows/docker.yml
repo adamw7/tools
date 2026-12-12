@@ -120,7 +120,9 @@ jobs:
 
       # Fails on fixable HIGH/CRITICAL findings, so a vulnerable base image is
       # caught before the push rather than after — and, on the weekly run, while
-      # there is still time to fix it rather than at the release.
+      # there is still time to fix it rather than at the release. The ignore
+      # file holds only findings the image makes unreachable, each with an
+      # expiry; see its header before adding one.
       - name: Scan the image for vulnerabilities
         uses: aquasecurity/trivy-action@v0.36.0
         with:
@@ -129,6 +131,7 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: '1'
+          trivyignores: assembly/.trivyignore
 
       - name: Log in to GitHub Container Registry
         if: github.event_name == 'release'

@@ -78,6 +78,13 @@
       ]
     },
     {
+      "description": "org.eclipse.core.runtime is a split package shipped by both equinox.common and core.runtime, and the JVM refuses to load it from two jars signed with different certificates; bump the platform jars in one PR so they never straddle a signing-certificate change.",
+      "groupName": "eclipse platform",
+      "matchPackageNames": [
+        "org.eclipse.platform:**"
+      ]
+    },
+    {
       "description": "A Maven 4 API is wired in on purpose while the build itself is pinned to Maven 3.9.x, so a major move here is a deliberate one.",
       "matchPackageNames": [
         "org.apache.maven:maven-plugin-api",

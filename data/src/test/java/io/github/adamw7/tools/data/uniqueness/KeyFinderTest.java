@@ -165,4 +165,43 @@ public class KeyFinderTest {
 
 		assertFalse(finder.found(new String[] { "a", "b", "c" }));
 	}
+
+	/** A single-column key is remembered as the cell itself, so a null cell needs a stand-in. */
+	@Test
+	public void repeatedNullCellIsADuplicate() {
+		KeyFinder finder = new KeyFinder(new int[] { 0 });
+
+		assertFalse(finder.found(new String[] { null, "a" }));
+		assertTrue(finder.found(new String[] { null, "b" }));
+	}
+
+	@Test
+	public void nullCellDiffersFromEveryValue() {
+		KeyFinder finder = new KeyFinder(new int[] { 0 });
+
+		assertFalse(finder.found(new String[] { null }));
+		assertFalse(finder.found(new String[] { "" }));
+		assertFalse(finder.found(new String[] { "null" }));
+	}
+
+	@Test
+	public void multiColumnKeyComparesNullCells() {
+		KeyFinder finder = new KeyFinder(new int[] { 0, 1 });
+
+		assertFalse(finder.found(new String[] { null, "a" }));
+		assertFalse(finder.found(new String[] { null, "b" }));
+		assertTrue(finder.found(new String[] { null, "a" }));
+	}
+
+	/** Enough distinct keys to grow the set's table several times over. */
+	@Test
+	public void manyDistinctKeysAreRememberedAcrossGrowth() {
+		KeyFinder finder = new KeyFinder(new int[] { 0 });
+
+		for (int i = 0; i < 10_000; ++i) {
+			assertFalse(finder.found(new String[] { Integer.toString(i) }));
+		}
+		assertTrue(finder.found(new String[] { "0" }));
+		assertTrue(finder.found(new String[] { "9999" }));
+	}
 }

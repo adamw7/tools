@@ -754,16 +754,21 @@ Notes:
 in memory checks are using in memory sources that load all the data once and run multiple recursive checks to find better options.
 Iterative (no memory) checks are keeping only one row at the time so they require very tiny heap size but for the recursive checks need to read the source many times. 
 
+What every check does keep is the key of each row it has read, to spot the first one seen twice, so that is what grows with the data. The keys are held in an `OpenAddressingSet`, and a key of a single column as the cell itself rather than wrapped in a `Key`: on a 64-bit JVM that is about 26 bytes a row besides the cells, where a `HashSet` of `Key`s took about 79.
+
 A row holding fewer columns than the key reads — a CSV line with a delimiter missing — is reported as a fault in the data: `RaggedRowException` names the 1-based position of the row among the data rows (the header and any skipped comment line excluded), the arity the key needs and the arity the row has. Columns the key does not read are never touched, so a short row only fails a key that reaches past its end.
 
 ### Open-addressing map
 
 `OpenAddressingMap<K, V>` is a `java.util.Map` implementation that is **simpler
-than `java.util.HashMap` because it uses only one array**: entries are stored
-directly in a single array via open addressing, instead of `HashMap`'s array of
-buckets with linked (or tree-ified) nodes. That makes it an allocation-light
+than `java.util.HashMap` because it uses flat arrays only**: keys, values and the
+keys' hash codes are stored directly in three parallel arrays via open
+addressing, instead of `HashMap`'s array of buckets with linked (or tree-ified)
+nodes. An entry allocates no object of its own, which makes it an allocation-light
 alternative when you want a plain map without the per-entry node objects of
-separate chaining.
+separate chaining: about two thirds of a `HashMap`'s footprint per entry. The
+stored hash lets a resize place every entry without asking its key for its hash
+again.
 
 ```java
 Map<String, Integer> map = new OpenAddressingMap<>(); // default capacity 67, the prime at or above 64

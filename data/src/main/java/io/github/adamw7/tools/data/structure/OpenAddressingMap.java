@@ -10,18 +10,26 @@ import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Set;
-import java.util.function.Function;
+import java.util.function.IntFunction;
 
 import io.github.adamw7.tools.data.structure.internal.DoubleHashing;
 import io.github.adamw7.tools.data.structure.internal.Primes;
-import io.github.adamw7.tools.data.structure.internal.Wrapper;
 
 /**
  * A {@link Map} using open addressing with double hashing: entries live directly
- * in one prime-sized array and a removal leaves a tombstone behind. Before an
+ * in prime-sized arrays and a removal leaves a tombstone behind. Before an
  * insert would load the table past {@link DoubleHashing#MAX_LOAD_FACTOR} &mdash;
  * counting tombstones, which lengthen probe chains as live entries do &mdash; it
  * is rehashed, growing only when the live entries need the room.
+ *
+ * <p>Keys, values and the keys' hash codes live in parallel arrays rather than in a
+ * node object per entry, so a slot costs two references and an {@code int}, and an
+ * entry allocates nothing of its own. The stored hash spares a rehash from asking
+ * every key for its hash again, and a probe from calling {@code equals} on a key
+ * that cannot match:
+ * a removal keeps the key in its slot and marks the value with a private sentinel,
+ * which is what lets a later put of the same key revive that slot in place. The
+ * {@link Entry entries} the views hand out are made on demand by the iterator.
  *
  * <p>It extends {@link AbstractMap}, so {@code equals}, {@code hashCode} and
  * {@code toString} are the ones {@link Map} specifies over {@link #entrySet()} —
@@ -45,7 +53,21 @@ public class OpenAddressingMap<K, V> extends AbstractMap<K, V> {
 	static final int DEFAULT_SIZE = DoubleHashing.DEFAULT_SIZE;
 	int prime;
 
-	protected Wrapper<K, V>[] array;
+	/**
+	 * Marks a tombstone in {@link #values}: the slot's key stays put so the same key can
+	 * revive it, but the entry is gone. Private, so no caller can store it as a value.
+	 */
+	private static final Object REMOVED = new Object();
+
+	/** The key of each slot; {@code null} for a slot never used. */
+	private Object[] keys;
+
+	/** The value of each slot, or {@link #REMOVED} for a tombstone. */
+	private Object[] values;
+
+	/** The {@code hashCode} of each slot's key, kept from when it was put. */
+	private int[] hashes;
+
 	protected int size;
 
 	/** The slots no longer empty: the live entries plus the tombstones among them. */
@@ -62,10 +84,11 @@ public class OpenAddressingMap<K, V> extends AbstractMap<K, V> {
 		initArray(size);
 	}
 
-	@SuppressWarnings("unchecked")
 	private void initArray(int size) {
 		int newSize = DoubleHashing.tableSize(size);
-		array = new Wrapper[newSize];
+		keys = new Object[newSize];
+		values = new Object[newSize];
+		hashes = new int[newSize];
 		prime = Primes.findMaxSmallerThan(newSize);
 		occupied = 0;
 	}
@@ -86,12 +109,12 @@ public class OpenAddressingMap<K, V> extends AbstractMap<K, V> {
 
 	/** The current backing-array length; exposed for tests that assert growth behaviour. */
 	int capacity() {
-		return array.length;
+		return keys.length;
 	}
 
 	@Override
 	public boolean containsKey(Object key) {
-		return find(key) != null;
+		return find(key) >= 0;
 	}
 
 	@Override
@@ -101,40 +124,46 @@ public class OpenAddressingMap<K, V> extends AbstractMap<K, V> {
 
 	@Override
 	public V get(Object key) {
-		Wrapper<K, V> wrapper = find(key);
-		return wrapper == null ? null : wrapper.getValue();
+		int slot = find(key);
+		return slot < 0 ? null : valueAt(slot);
 	}
 
 	/**
 	 * Probes the double-hashing sequence for {@code key} and returns its live
-	 * wrapper, or {@code null} when the key is absent. An empty (never-used) slot
+	 * slot, or {@code -1} when the key is absent. An empty (never-used) slot
 	 * ends the search: {@link #put} always fills the first such slot, so the key
-	 * cannot lie beyond it. Tombstones ({@code removed}) are skipped rather than
+	 * cannot lie beyond it. Tombstones ({@link #REMOVED}) are skipped rather than
 	 * treated as terminal, because live entries may sit past them.
 	 *
 	 * <p>A {@code null} key never reaches the probe: the map cannot hold one, so
 	 * it is absent by definition and the lookups built on this method answer
 	 * {@code false}/{@code null} instead of throwing, as {@link Map} requires.
 	 */
-	private Wrapper<K, V> find(Object key) {
+	private int find(Object key) {
 		if (key == null) {
-			return null;
+			return -1;
 		}
-		DoubleHashing.Probe probe = probe(key);
-		for (int i = 0; i < array.length; ++i) {
-			Wrapper<K, V> wrapper = array[probe.slot(i)];
-			if (wrapper == null) {
-				return null;
+		int hash = key.hashCode();
+		DoubleHashing.Probe probe = probe(hash);
+		for (int i = 0; i < keys.length; ++i) {
+			int slot = probe.slot(i);
+			if (keys[slot] == null) {
+				return -1;
 			}
-			if (valid(wrapper) && wrapper.getKey().equals(key)) {
-				return wrapper;
+			if (live(slot) && holds(slot, key, hash)) {
+				return slot;
 			}
 		}
-		return null;
+		return -1;
 	}
 
-	private DoubleHashing.Probe probe(Object key) {
-		return DoubleHashing.sequence(key.hashCode(), prime, array.length);
+	private DoubleHashing.Probe probe(int hash) {
+		return DoubleHashing.sequence(hash, prime, keys.length);
+	}
+
+	/** Whether {@code slot} holds {@code key}: the stored hash rules most others out without {@code equals}. */
+	private boolean holds(int slot, Object key, int hash) {
+		return hashes[slot] == hash && keys[slot].equals(key);
 	}
 
 	/**
@@ -146,20 +175,20 @@ public class OpenAddressingMap<K, V> extends AbstractMap<K, V> {
 	@Override
 	public V put(K key, V value) {
 		Objects.requireNonNull(key, "Key is null");
-		int slot = slotFor(key);
+		int hash = key.hashCode();
+		int slot = slotFor(key, hash);
 		if (slot < 0) {
 			rehash(newSize());
 			return put(key, value);
 		}
-		Wrapper<K, V> wrapper = array[slot];
-		if (valid(wrapper)) {
-			return overwrite(slot, key, value);
+		if (live(slot)) {
+			return overwrite(slot, value);
 		}
-		if (wrapper == null && DoubleHashing.overloaded(occupied + 1, array.length)) {
-			rehash(DoubleHashing.rehashedSize(array.length, size));
+		if (keys[slot] == null && DoubleHashing.overloaded(occupied + 1, keys.length)) {
+			rehash(DoubleHashing.rehashedSize(keys.length, size));
 			return put(key, value);
 		}
-		return insert(slot, key, value);
+		return insert(slot, key, value, hash);
 	}
 
 	/**
@@ -168,61 +197,86 @@ public class OpenAddressingMap<K, V> extends AbstractMap<K, V> {
 	 * skipped, because the key may still sit further along. {@code -1} when the chain
 	 * meets neither, which the load factor keeps from happening on a prime-sized table.
 	 */
-	private int slotFor(K key) {
-		DoubleHashing.Probe probe = probe(key);
-		for (int i = 0; i < array.length; ++i) {
+	private int slotFor(K key, int hash) {
+		DoubleHashing.Probe probe = probe(hash);
+		for (int i = 0; i < keys.length; ++i) {
 			int slot = probe.slot(i);
-			Wrapper<K, V> wrapper = array[slot];
-			if (wrapper == null || wrapper.getKey().equals(key)) {
+			if (keys[slot] == null || holds(slot, key, hash)) {
 				return slot;
 			}
 		}
 		return -1;
 	}
 
-	private V insert(int slot, K key, V value) {
-		if (array[slot] == null) {
+	private V insert(int slot, K key, V value, int hash) {
+		if (keys[slot] == null) {
 			occupied++;
 		}
-		array[slot] = new Wrapper<>(key, value);
+		keys[slot] = key;
+		values[slot] = value;
+		hashes[slot] = hash;
 		size++;
 		modCount++;
 		return null;
 	}
 
-	private V overwrite(int hash, K key, V value) {
-		V previous = array[hash].getValue();
-		array[hash] = new Wrapper<>(key, value);
+	private V overwrite(int slot, V value) {
+		V previous = valueAt(slot);
+		values[slot] = value;
 		return previous;
 	}
 
 	/**
 	 * Rehashes the live entries into a table of {@code newSize} slots, dropping the
 	 * tombstones. It counts as a structural modification in its own right, because it
-	 * replaces the array an iterator is walking.
+	 * replaces the array an iterator is walking. The stored hashes place each entry, so
+	 * no key is asked for its hash, or compared, again.
 	 */
 	private void rehash(int newSize) {
 		modCount++;
-		Wrapper<K, V>[] old = array;
+		Object[] oldKeys = keys;
+		Object[] oldValues = values;
+		int[] oldHashes = hashes;
 		initArray(newSize);
-		size = 0;
-		for (Wrapper<K, V> wrapper : old) {
-			if (valid(wrapper)) {
-				put(wrapper.getKey(), wrapper.getValue());
+		for (int slot = 0; slot < oldKeys.length; ++slot) {
+			if (oldKeys[slot] != null && oldValues[slot] != REMOVED) {
+				place(oldKeys[slot], oldValues[slot], oldHashes[slot]);
 			}
 		}
 	}
 
+	/**
+	 * Puts an entry known to be absent into the first empty slot of its chain. Only a
+	 * rehash calls it, on a fresh table sized to hold every live entry, so it needs
+	 * neither the search for an existing key nor the check for overload that
+	 * {@link #put} makes.
+	 */
+	private void place(Object key, Object value, int hash) {
+		DoubleHashing.Probe probe = probe(hash);
+		int i = 0;
+		while (keys[probe.slot(i)] != null) {
+			++i;
+		}
+		int slot = probe.slot(i);
+		keys[slot] = key;
+		values[slot] = value;
+		hashes[slot] = hash;
+		occupied++;
+	}
+
 	@Override
 	public V remove(Object key) {
-		Wrapper<K, V> wrapper = find(key);
-		if (wrapper == null) {
-			return null;
-		}
-		wrapper.markRemoved();
+		int slot = find(key);
+		return slot < 0 ? null : retire(slot);
+	}
+
+	/** Turns the live entry in {@code slot} into a tombstone and answers the value it held. */
+	private V retire(int slot) {
+		V previous = valueAt(slot);
+		values[slot] = REMOVED;
 		size--;
 		modCount++;
-		return wrapper.getValue();
+		return previous;
 	}
 
 	@Override
@@ -233,13 +287,13 @@ public class OpenAddressingMap<K, V> extends AbstractMap<K, V> {
 	/** Empties the map and keeps its current capacity, as {@link java.util.HashMap#clear()} does. */
 	@Override
 	public void clear() {
-		initArray(array.length);
+		initArray(keys.length);
 		size = 0;
 		modCount++;
 	}
 
 	private int newSize() {
-		return DoubleHashing.grownSize(array.length);
+		return DoubleHashing.grownSize(keys.length);
 	}
 
 	@Override
@@ -257,15 +311,27 @@ public class OpenAddressingMap<K, V> extends AbstractMap<K, V> {
 		return new EntrySetView();
 	}
 
-	private boolean valid(Wrapper<K, V> wrapper) {
-		return wrapper != null && !wrapper.isRemoved();
+	private boolean live(int slot) {
+		return keys[slot] != null && values[slot] != REMOVED;
+	}
+
+	/** Only {@link #put} writes {@link #keys}, and only with a {@code K}. */
+	@SuppressWarnings("unchecked")
+	private K keyAt(int slot) {
+		return (K) keys[slot];
+	}
+
+	/** Only {@link #put} writes a live slot of {@link #values}, and only with a {@code V}. */
+	@SuppressWarnings("unchecked")
+	private V valueAt(int slot) {
+		return (V) values[slot];
 	}
 
 	private final class KeySetView extends AbstractSet<K> {
 
 		@Override
 		public Iterator<K> iterator() {
-			return new LiveEntryIterator<>(Wrapper::getKey);
+			return new LiveEntryIterator<>(OpenAddressingMap.this::keyAt);
 		}
 
 		@Override
@@ -283,7 +349,7 @@ public class OpenAddressingMap<K, V> extends AbstractMap<K, V> {
 
 		@Override
 		public Iterator<V> iterator() {
-			return new LiveEntryIterator<>(Wrapper::getValue);
+			return new LiveEntryIterator<>(OpenAddressingMap.this::valueAt);
 		}
 
 		@Override
@@ -296,7 +362,7 @@ public class OpenAddressingMap<K, V> extends AbstractMap<K, V> {
 
 		@Override
 		public Iterator<Entry<K, V>> iterator() {
-			return new LiveEntryIterator<>(wrapper -> wrapper);
+			return new LiveEntryIterator<>(SlotEntry::new);
 		}
 
 		@Override
@@ -306,8 +372,33 @@ public class OpenAddressingMap<K, V> extends AbstractMap<K, V> {
 	}
 
 	/**
-	 * Walks the live entries of the backing array, mapping each wrapper to the
-	 * view's element type. {@code remove()} retires the entry returned last, so
+	 * An entry handed out by the entry-set iterator, made when it is reached rather
+	 * than stored, so the table holds no node per entry. {@link #setValue} writes
+	 * through to the map while the key is still in it, as {@link Entry} requires;
+	 * {@code equals}, {@code hashCode} and {@code toString} are the ones every
+	 * {@link Entry} shares.
+	 */
+	private final class SlotEntry extends SimpleEntry<K, V> {
+
+		private static final long serialVersionUID = 1L;
+
+		private SlotEntry(int slot) {
+			super(keyAt(slot), valueAt(slot));
+		}
+
+		@Override
+		public V setValue(V value) {
+			int slot = find(getKey());
+			if (slot >= 0) {
+				overwrite(slot, value);
+			}
+			return super.setValue(value);
+		}
+	}
+
+	/**
+	 * Walks the live slots of the backing arrays, mapping each slot to the view's
+	 * element type. {@code remove()} retires the entry returned last, so
 	 * the views are writable and the bulk operations inherited from
 	 * {@code AbstractCollection} (removeAll, retainAll, removeIf) really mutate
 	 * the map instead of a throwaway copy. Any other structural modification made
@@ -317,12 +408,14 @@ public class OpenAddressingMap<K, V> extends AbstractMap<K, V> {
 	 */
 	private final class LiveEntryIterator<T> implements Iterator<T> {
 
-		private final Function<Wrapper<K, V>, T> mapper;
+		private static final int NONE = -1;
+
+		private final IntFunction<T> mapper;
 		private int nextIndex;
-		private Wrapper<K, V> lastReturned;
+		private int lastReturned = NONE;
 		private int expectedModCount;
 
-		private LiveEntryIterator(Function<Wrapper<K, V>, T> mapper) {
+		private LiveEntryIterator(IntFunction<T> mapper) {
 			this.mapper = mapper;
 			this.expectedModCount = modCount;
 			this.nextIndex = nextValidFrom(0);
@@ -330,7 +423,7 @@ public class OpenAddressingMap<K, V> extends AbstractMap<K, V> {
 
 		@Override
 		public boolean hasNext() {
-			return nextIndex < array.length;
+			return nextIndex < keys.length;
 		}
 
 		@Override
@@ -339,22 +432,20 @@ public class OpenAddressingMap<K, V> extends AbstractMap<K, V> {
 			if (!hasNext()) {
 				throw new NoSuchElementException();
 			}
-			lastReturned = array[nextIndex];
+			lastReturned = nextIndex;
 			nextIndex = nextValidFrom(nextIndex + 1);
 			return mapper.apply(lastReturned);
 		}
 
 		@Override
 		public void remove() {
-			if (lastReturned == null) {
+			if (lastReturned == NONE) {
 				throw new IllegalStateException("next() has not been called since the last remove()");
 			}
 			checkForComodification();
-			lastReturned.markRemoved();
-			size--;
-			modCount++;
+			retire(lastReturned);
 			expectedModCount = modCount;
-			lastReturned = null;
+			lastReturned = NONE;
 		}
 
 		private void checkForComodification() {
@@ -365,7 +456,7 @@ public class OpenAddressingMap<K, V> extends AbstractMap<K, V> {
 
 		private int nextValidFrom(int index) {
 			int i = index;
-			while (i < array.length && !valid(array[i])) {
+			while (i < keys.length && !live(i)) {
 				++i;
 			}
 			return i;

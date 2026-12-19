@@ -13,3 +13,13 @@
 # has no AT_SECURE program to attack. glibc cannot be purged, and the newest
 # eclipse-temurin:25-jre (rebuilt 2026-12-11) still ships 2.43-2ubuntu2.7.
 CVE-2026-136270 exp:2027-01-31
+
+# shadow-utils (passwd, login.defs), fixed in 1:4.17.4-2ubuntu3.2. Local
+# privilege escalation through AccountsService and a symlink race in the
+# setuid passwd tools. The image has no AccountsService, and the Dockerfile
+# clears the setuid/setgid bits of passwd, chfn, chsh, gpasswd and the rest, so
+# nothing it ships can raise privilege through them. Neither package can be
+# purged: useradd creates appuser from passwd, adduser depends on passwd and
+# login on login.defs. The newest eclipse-temurin:25-jre (checked 2026-12-19)
+# still ships 1:4.17.4-2ubuntu3.
+CVE-2026-150246 exp:2027-01-31

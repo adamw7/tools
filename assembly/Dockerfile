@@ -78,7 +78,7 @@ LABEL org.opencontainers.image.title="tools" \
 # only programs the kernel starts with AT_SECURE set — no file carries a
 # capability — and glibc's secure-mode handling is a recurring CVE class
 # (CVE-2026-136270, OUTPUT_CHARSET, is listed in assembly/.trivyignore on this
-# ground). With the bits cleared nothing in the image can raise privilege, so
+# ground, as is shadow-utils' setuid symlink race CVE-2026-150246). With the bits cleared nothing in the image can raise privilege, so
 # such a CVE has no entry point, whatever glibc the base ships. -xdev keeps the
 # search on the image's own filesystem, off /proc and anything mounted in.
 RUN rm -f /usr/bin/pebble && rm -rf /var/lib/pebble \

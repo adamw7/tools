@@ -1571,8 +1571,10 @@ runs it with `java -jar`. Before changing any of it:
   neither a digest refresh nor removing the package can clear, and that the
   image makes unreachable. Each entry says why and carries an `exp:` date, so it
   lapses and the scan re-checks it; delete it once the pinned base ships the
-  fix. Today it holds glibc's CVE-2026-136270, unreachable through the cleared
-  setuid bits, until Temurin rebuilds on `2.43-2ubuntu2.8` or later.
+  fix. Today it holds glibc's CVE-2026-136270 and shadow-utils'
+  CVE-2026-150246, both unreachable through the cleared setuid bits, until
+  Temurin rebuilds on glibc `2.43-2ubuntu2.8` and shadow `1:4.17.4-2ubuntu3.2`
+  or later.
 - **Logging goes through `docker/log4j2-console.properties`**, selected with
   `-Dlog4j2.configurationFile` in `JDK_JAVA_OPTIONS`. The `data` module's own
   config is file-only on purpose: its MCP server speaks JSON-RPC over stdio, and
